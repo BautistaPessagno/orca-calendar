@@ -12,21 +12,19 @@
 // what matters sits inside the middle 840 px of height and reads at 500 px wide.
 //
 // Needs Google Chrome (or set CHROME to a Chrome or Chromium binary).
-import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { createSampleBackend, createSampleTasks } from '../backends/sample.mjs'
 import { formatDuration, formatRange, where } from '../shared/format.mjs'
 import { MESSAGES } from '../src/errors.mjs'
 import { createService } from '../src/service.mjs'
 import { statusBarView } from '../src/status-bar.mjs'
+import { runChrome } from './chrome.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = join(ROOT, 'images')
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 const WIDTH = 1600
 const HEIGHT = 1000
 
@@ -352,11 +350,8 @@ try {
     if (only.length && !only.includes(name)) continue
     const target = join(OUT, `${name}.png`)
     const size = name === 'icon' ? [512, 512] : [WIDTH, HEIGHT]
-    await promisify(execFile)(
-      CHROME,
+    await runChrome(
       [
-        '--headless=new',
-        '--disable-gpu',
         '--hide-scrollbars',
         '--force-device-scale-factor=1',
         '--virtual-time-budget=5000',

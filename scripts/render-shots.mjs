@@ -5,8 +5,6 @@
 //   node scripts/render-shots.mjs [outDir] [state…]
 //
 // Needs Google Chrome (or set CHROME to a Chrome or Chromium binary).
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize } from 'node:path'
@@ -14,11 +12,11 @@ import { fileURLToPath } from 'node:url'
 import { createSampleBackend, createSampleTasks } from '../backends/sample.mjs'
 import { MESSAGES } from '../src/errors.mjs'
 import { createService } from '../src/service.mjs'
+import { runChrome } from './chrome.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = process.argv[2] && !process.argv[2].startsWith('-') ? process.argv[2] : join(ROOT, '.orca', 'shots')
 const ONLY = process.argv.slice(3)
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 // Orca's panel tokens (--orca-*), from its stylesheet.
 const THEMES = {
@@ -105,7 +103,7 @@ for (const state of Object.keys(STATES)) {
   if (ONLY.length && !ONLY.includes(state)) continue
   for (const theme of ['light', 'dark']) {
     const out = join(OUT, `${state}-${theme}.png`)
-    await promisify(execFile)(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=360,820`, '--virtual-time-budget=3000', `--screenshot=${out}`, `http://127.0.0.1:${port}/shot/${theme}/${state}/panel/index.html`], { timeout: 30_000 })
+    await runChrome(['--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=360,820`, '--virtual-time-budget=3000', `--screenshot=${out}`, `http://127.0.0.1:${port}/shot/${theme}/${state}/panel/index.html`], { timeout: 30_000 })
     shots.push(out)
   }
 }
