@@ -4,6 +4,7 @@
 //
 // A task's `due` is a date: Google keeps it as midnight UTC, and the API can't read the time a
 // task was given in Google Calendar. So the date is the first ten characters, never converted.
+import { t } from '../../shared/i18n.mjs'
 import { mapLimited, plainText } from './backend.mjs'
 
 export const TASKS_BASE = 'https://tasks.googleapis.com/tasks/v1'
@@ -32,7 +33,7 @@ export function normalizeTask(item, list) {
     id: text(item.id, 1024),
     listId: list.id,
     listTitle: list.title,
-    title: text(item.title, 300).trim() || '(No title)',
+    title: text(item.title, 300).trim() || t('event.noTitle'),
     notes: plainText(item.notes) || null,
     due,
     done: item.status === 'completed',
@@ -58,7 +59,7 @@ export function createGoogleTasks({ client, log = () => {} }) {
     async lists() {
       const out = []
       await pages('/users/@me/lists', { maxResults: 100 }, (l) => {
-        if (l?.id) out.push({ id: l.id, title: text(l.title, 200).trim() || 'Untitled list' })
+        if (l?.id) out.push({ id: l.id, title: text(l.title, 200).trim() || t('tasks.untitledList') })
       })
       return out
     },

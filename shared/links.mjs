@@ -1,8 +1,15 @@
 // Meeting links: which ones the join button opens, and where to find one in an event.
 // Shared by the worker (to pick the link) and the panel (to check it again before opening).
 // Event text is untrusted, so only https links on known hosts count, with no user:password part.
+import { t } from './i18n.mjs'
 
-const LABELS = { meet: 'Google Meet', zoom: 'Zoom', teams: 'Microsoft Teams', slack: 'Slack huddle', other: 'Video call' }
+const LABELS = {
+  meet: 'Google Meet',
+  zoom: 'Zoom',
+  teams: 'Microsoft Teams',
+  get slack() { return t('join.slack') },
+  get other() { return t('join.other') }
+}
 
 // [kind, host test, path test]
 const RULES = [

@@ -170,7 +170,7 @@
       .event.tentative .dot { background: repeating-linear-gradient(135deg, var(--c) 0 2px, transparent 2px 4px); box-shadow: inset 0 0 0 1.5px var(--c); }
       .event.declined .title { text-decoration: line-through; color: var(--muted); }
       .event.declined .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
-      .event.free .title::after { content: ' · free'; font-weight: 400; color: var(--muted); }
+      .event.free .title::after { content: ' · ' attr(data-free); font-weight: 400; color: var(--muted); }
       .badge { font-size: 10.5px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--now); }
       .resp { width: 16px; height: 16px; color: var(--muted); }
 
@@ -272,12 +272,14 @@
     <script type="module">
       import { buildAgenda, meetingState } from '../shared/agenda.mjs'
       import { clip, formatDuration, formatTime, where } from '../shared/format.mjs'
+      import { currentLanguage, setLocale, t } from '../shared/i18n.mjs'
       import { openable } from '../shared/links.mjs'
       import { draw } from './draw.mjs'
 
       const $ = (id) => document.getElementById(id)
       const main = $('main')
-      const locale = (globalThis.orca && orca.locale) || undefined
+      const locale = setLocale(globalThis.orca && orca.locale)
+      document.documentElement.lang = currentLanguage()
 
       // ---------- icons (drawn here, 24px grid) ----------
       const ICONS = {
@@ -301,6 +303,11 @@
 
       $('refresh').innerHTML = icon('refresh')
       $('settings').innerHTML = icon('calendars')
+      $('month').textContent = t('panel.title')
+      for (const [id, label] of [['refresh', t('panel.refresh')], ['settings', t('panel.settings')]]) {
+        $(id).title = label
+        $(id).setAttribute('aria-label', label)
+      }
 
       // ---------- small helpers ----------
       const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -336,15 +343,17 @@
       let ticking = new Set() // taskKey of each task whose tick is being sent
       let taskError = null // the last tick Google refused, until the next read
 
-      async function load(refresh = false) {
+      // `tell`: the worker learns Orca's locale here. Not on its own posts, or two open Orcas in
+      // different languages would keep switching it back and forth.
+      async function load(refresh = false, tell = true) {
         busy = true
         $('refresh').classList.add('spin')
         try {
-          snap = await request('agenda.get', refresh ? { refresh: true } : undefined)
+          snap = await request('agenda.get', { refresh, ...(tell && locale ? { locale } : {}) })
           taskError = null
           if (snap && (snap.backend === 'google' || snap.status === 'needs-setup' || snap.status === 'unauthenticated')) auth = await request('auth.info').catch(() => auth)
         } catch (error) {
-          snap = { status: 'error', message: error?.message || 'Calendar could not be read.', events: [], calendars: [], days: 3 }
+          snap = { status: 'error', message: error?.message || t('error.unreadable'), events: [], calendars: [], days: 3 }
         } finally {
           busy = false
           $('refresh').classList.remove('spin')
@@ -356,7 +365,7 @@
         try {
           snap = await request(name, input)
         } catch (error) {
-          snap = { ...(snap || {}), status: 'error', message: error?.message || 'That didn’t work.' }
+          snap = { ...(snap || {}), status: 'error', message: error?.message || t('error.failed') }
         }
         render()
       }
@@ -364,7 +373,7 @@
       // ---------- rendering ----------
       function render() {
         const now = Date.now()
-        $('month').textContent = view === 'calendars' ? 'Calendars' : dayFmt({ month: 'long', year: 'numeric' }).format(new Date(now))
+        $('month').textContent = view === 'calendars' ? t('panel.calendars') : dayFmt({ month: 'long', year: 'numeric' }).format(new Date(now))
         if (!snap) return renderLoading()
         if (view === 'calendars') return renderCalendars()
         const blocking = { 'needs-setup': renderConnect, unauthenticated: renderConnect, 'not-asked': renderMacAccess, 'no-access': renderMessage, unsupported: renderMessage }
@@ -374,7 +383,7 @@
       }
 
       function renderLoading() {
-        draw(main, `<div class="skeleton" aria-label="Loading">${'<div class="sk w60"></div><div class="sk w80"></div><div class="sk w40"></div>'.repeat(3)}</div>`)
+        draw(main, `<div class="skeleton" aria-label="${esc(t('panel.loading'))}">${'<div class="sk w60"></div><div class="sk w80"></div><div class="sk w40"></div>'.repeat(3)}</div>`)
       }
 
       function responseOf(event) {
@@ -402,11 +411,11 @@
         const event = soonNext ? next : current || next
         if (!event || (!current && event.start - now > 12 * 3600_000)) return ''
         const running = event === current && !soonNext
-        const label = running ? `Now · ends in ${formatDuration(event.end - now)}` : `${event.start - now <= 5 * 60_000 ? 'Starting' : 'Next'} in ${formatDuration(event.start - now)}`
+        const label = running ? t('next.now', { duration: formatDuration(event.end - now) }) : t(event.start - now <= 5 * 60_000 ? 'next.starting' : 'next.next', { duration: formatDuration(event.start - now) })
         const cls = running ? 'now' : event.start - now <= 5 * 60_000 ? 'soon' : ''
         const meta = [`${time(event.start)} – ${time(event.end)}`, where(event)].filter(Boolean).join(' · ')
         const join = joinButton(event, false)
-        return `<section class="next" aria-label="${running ? 'Current meeting' : 'Next meeting'}">
+        return `<section class="next" aria-label="${esc(t(running ? 'next.currentLabel' : 'next.nextLabel'))}">
           <span class="bar" style="background:${safeColor(event.color)}"></span>
           <div style="min-width:0"><div class="label ${cls} tabular">${esc(label)}</div><div class="title">${esc(event.title)}</div><div class="meta tabular">${esc(meta)}</div></div>
           ${join}
@@ -415,7 +424,7 @@
 
       function joinButton(event, small) {
         if (!openable(event.conference)) return ''
-        return `<button class="join${small ? ' small' : ''}" data-join="${esc(event.id)}" title="Join ${esc(event.conference.label)}">${icon('video', small ? 14 : 16)}Join</button>`
+        return `<button class="join${small ? ' small' : ''}" data-join="${esc(event.id)}" title="${esc(t('join.with', { label: event.conference.label }))}">${icon('video', small ? 14 : 16)}${esc(t('join.button'))}</button>`
       }
 
       function renderDay(day, now, current) {
@@ -432,12 +441,12 @@
           if (open.has(taskKey(item.task))) html.push(renderTaskDetails(item.task))
         }
         const timed = day.items.filter((i) => i.type === 'event')
-        if (!timed.length && !day.allDay.length && !(day.tasks || []).length) html.push(`<div class="empty-day">${day.today ? 'Nothing else today' : 'Nothing scheduled'}</div>`)
+        if (!timed.length && !day.allDay.length && !(day.tasks || []).length) html.push(`<div class="empty-day">${esc(t(day.today ? 'agenda.emptyToday' : 'agenda.empty'))}</div>`)
         for (const item of day.items) {
           if (item.type === 'now') {
             if (timed.length) html.push(`<div class="now-line" role="presentation"><span class="tabular">${esc(time(item.at))}</span></div>`)
           } else if (item.type === 'gap') {
-            html.push(`<div class="gap tabular" title="Free ${esc(time(item.start))} – ${esc(time(item.end))}"><span>${esc(formatDuration(item.end - item.start))} free until ${esc(time(item.end))}</span></div>`)
+            html.push(`<div class="gap tabular" title="${esc(t('agenda.freeRange', { start: time(item.start), end: time(item.end) }))}"><span>${esc(t('agenda.free', { duration: formatDuration(item.end - item.start), end: time(item.end) }))}</span></div>`)
           } else {
             html.push(renderEvent(item, now, current))
             if (open.has(item.event.id)) html.push(renderDetails(item.event))
@@ -447,7 +456,7 @@
         return html.join('')
       }
 
-      const RESPONSE_ICON = { accepted: ['check', 'var(--ok)', 'Going'], declined: ['cross', 'var(--no)', 'Not going'], tentative: ['question', 'var(--maybe)', 'Maybe'], needsAction: ['question', 'var(--muted)', 'Not answered'] }
+      const RESPONSE_ICON = { accepted: ['check', 'var(--ok)', t('response.accepted')], declined: ['cross', 'var(--no)', t('response.declined')], tentative: ['question', 'var(--maybe)', t('response.tentative')], needsAction: ['question', 'var(--muted)', t('response.needsAction')] }
 
       function renderEvent(item, now, current) {
         const { event } = item
@@ -461,16 +470,16 @@
         const end = item.continues ? '…' : time(event.end)
         const place = where(event)
         const guests = (event.attendees || []).length
-        const when = [`${start} – ${end}`, place, guests > 1 ? `${guests} guests` : ''].filter(Boolean).join(' · ')
+        const when = [`${start} – ${end}`, place, guests > 1 ? t('event.guests', { n: guests }) : ''].filter(Boolean).join(' · ')
         const live = event.start - now <= 10 * 60_000 && event.end > now
         const side = []
-        if (current.includes(event.id)) side.push('<span class="badge">Now</span>')
+        if (current.includes(event.id)) side.push(`<span class="badge">${esc(t('agenda.now'))}</span>`)
         if (live) side.push(joinButton(event, true))
-        else if (response === 'needsAction') side.push(`<span class="tag">Invited</span>`)
+        else if (response === 'needsAction') side.push(`<span class="tag">${esc(t('event.invited'))}</span>`)
         return `<div class="${classes.join(' ')}" style="--c:${safeColor(event.color)}">
           <span class="dot"></span>
           <button class="what" data-open="${esc(event.id)}" aria-expanded="${open.has(event.id)}">
-            <div class="title">${esc(event.title)}</div><div class="when tabular">${esc(when)}</div>
+            <div class="title" data-free="${esc(t('event.free'))}">${esc(event.title)}</div><div class="when tabular">${esc(when)}</div>
           </button>
           <div class="side">${side.join('')}</div>
         </div>`
@@ -482,19 +491,19 @@
       function renderTask({ task, overdue }) {
         const canTick = snap.capabilities?.completeTasks
         const sending = ticking.has(taskKey(task))
-        const label = `Mark “${task.title}” ${task.done ? 'not done' : 'done'}`
+        const label = t(task.done ? 'tasks.markNotDone' : 'tasks.markDone', { title: task.title })
         const tick = canTick
           ? `<button class="tick" data-task="${esc(task.id)}" data-list="${esc(task.listId)}" data-done="${!task.done}" aria-pressed="${task.done}" aria-label="${esc(label)}" title="${esc(label)}"${sending ? ' disabled' : ''}>${icon('check', 10)}</button>`
           : `<span class="tick" aria-hidden="true">${icon('check', 10)}</span>`
-        const late = overdue ? `<span class="tag overdue">Overdue · ${esc(dayFmt({ weekday: 'short', month: 'short', day: 'numeric' }).format(parseDate(task.due)))}</span>` : ''
+        const late = overdue ? `<span class="tag overdue">${esc(t('tasks.overdue', { date: dayFmt({ weekday: 'short', month: 'short', day: 'numeric' }).format(parseDate(task.due)) }))}</span>` : ''
         return `<div class="task${task.done ? ' done' : ''}">${tick}<button class="what" data-open="${esc(taskKey(task))}" aria-expanded="${open.has(taskKey(task))}"><div class="title">${esc(task.title)}</div></button>${late}</div>`
       }
 
       function renderTaskDetails(task) {
-        const rows = [`<div class="row">${icon('clock', 16)}<div>Due ${esc(dayFmt({ weekday: 'long', day: 'numeric', month: 'long' }).format(parseDate(task.due)))}${task.done ? ' <span class="sub">· done</span>' : ''}</div></div>`]
-        rows.push(`<div class="row">${icon('check', 16)}<div>${esc(task.listTitle)}${task.assigned ? ' <span class="sub">· assigned to you</span>' : ''}</div></div>`)
+        const rows = [`<div class="row">${icon('clock', 16)}<div>${esc(t('tasks.due', { date: dayFmt({ weekday: 'long', day: 'numeric', month: 'long' }).format(parseDate(task.due)) }))}${task.done ? ` <span class="sub">· ${esc(t('tasks.done'))}</span>` : ''}</div></div>`]
+        rows.push(`<div class="row">${icon('check', 16)}<div>${esc(task.listTitle)}${task.assigned ? ` <span class="sub">· ${esc(t('tasks.assigned'))}</span>` : ''}</div></div>`)
         if (task.notes) rows.push(`<div class="row">${icon('notes', 16)}<div class="notes">${esc(task.notes)}</div></div>`)
-        if (task.link) rows.push(`<div class="row">${icon('external', 16)}<div><button class="linkish" data-url="${esc(task.link)}">Open in Google Tasks</button></div></div>`)
+        if (task.link) rows.push(`<div class="row">${icon('external', 16)}<div><button class="linkish" data-url="${esc(task.link)}">${esc(t('tasks.open'))}</button></div></div>`)
         return `<div class="details">${rows.join('')}</div>`
       }
 
@@ -511,7 +520,7 @@
           snap = await request('task.complete', { id, listId, done })
         } catch (error) {
           task.done = !done
-          taskError = error?.message || 'The task didn’t change. Try again.'
+          taskError = error?.message || t('tasks.failed')
         } finally {
           ticking.delete(key)
         }
@@ -522,20 +531,20 @@
       function renderTaskSection() {
         const status = snap.tasksStatus
         if (!status || status === 'off') return ''
-        const title = '<div class="section-title">Tasks</div>'
+        const title = `<div class="section-title">${esc(t('tasks.title'))}</div>`
         if (status === 'no-scope') {
           const action = login.url
-            ? `<button class="btn primary" id="signin" style="height:28px;justify-self:start">Sign in with Google</button>`
-            : `<button class="linkish" id="reauth">Show Google Tasks: connect Google again</button>`
-          return `${title}<div style="display:grid;gap:6px"><p class="hint">See your Google Tasks next to your meetings. Google asks you to allow it once.</p>${action}${login.error ? `<span class="error">${esc(login.error)}</span>` : ''}</div>`
+            ? `<button class="btn primary" id="signin" style="height:28px;justify-self:start">${esc(t('connect.signIn'))}</button>`
+            : `<button class="linkish" id="reauth">${esc(t('tasks.connect'))}</button>`
+          return `${title}<div style="display:grid;gap:6px"><p class="hint">${esc(t('tasks.connectHint'))}</p>${action}${login.error ? `<span class="error">${esc(login.error)}</span>` : ''}</div>`
         }
         if (status === 'api-disabled') {
-          return `${title}<div style="display:grid;gap:6px"><p class="hint">${esc(snap.tasksMessage || 'Turn on the Google Tasks API in your Google Cloud project.')}</p><button class="linkish" data-url="https://console.cloud.google.com/apis/library/tasks.googleapis.com">Open the Google Tasks API in Google Cloud</button></div>`
+          return `${title}<div style="display:grid;gap:6px"><p class="hint">${esc(snap.tasksMessage || t('tasks.enableApi'))}</p><button class="linkish" data-url="https://console.cloud.google.com/apis/library/tasks.googleapis.com">${esc(t('tasks.openApi'))}</button></div>`
         }
         const lists = (snap.taskLists || []).map((l) => `
             <label class="cal" style="--c:var(--today)"><input type="checkbox" data-tasklist="${esc(l.id)}"${l.shown ? ' checked' : ''} /><span class="box">${icon('check', 14)}</span><span class="t">${esc(l.title)}</span></label>`).join('')
         const error = status === 'error' && snap.tasksMessage ? `<p class="hint error">${esc(snap.tasksMessage)}</p>` : ''
-        return `${title}${lists || '<p class="hint">No task lists.</p>'}${error}`
+        return `${title}${lists || `<p class="hint">${esc(t('tasks.noLists'))}</p>`}${error}`
       }
 
       function initials(name) {
@@ -553,47 +562,47 @@
           : `${dayFmt({ weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(event.start))} · ${time(event.start)} – ${time(event.end)}`
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
         const other = !event.allDay && event.timeZone && event.timeZone !== zone ? `<div class="sub tabular">${esc(formatTime(event.start, { locale, timeZone: event.timeZone }))} – ${esc(formatTime(event.end, { locale, timeZone: event.timeZone }))} ${esc(event.timeZone.replace(/_/g, ' '))}</div>` : ''
-        rows.push(`<div class="row">${icon('clock', 16)}<div class="tabular">${esc(dateLine)}${event.recurring ? ` <span class="sub">· repeats</span>` : ''}${other}</div></div>`)
+        rows.push(`<div class="row">${icon('clock', 16)}<div class="tabular">${esc(dateLine)}${event.recurring ? ` <span class="sub">· ${esc(t('event.repeats'))}</span>` : ''}${other}</div></div>`)
         if (openable(event.conference)) {
-          rows.push(`<div class="row">${icon('video', 16)}<div style="display:grid;gap:6px;justify-items:start">${joinButton(event, false).replace('>Join<', `>Join ${esc(event.conference.label)}<`)}<span class="sub" style="overflow-wrap:anywhere">${esc(clip(event.conference.url.replace(/^https:\/\//, ''), 60))}</span></div></div>`)
+          rows.push(`<div class="row">${icon('video', 16)}<div style="display:grid;gap:6px;justify-items:start">${joinButton(event, false).replace(`>${esc(t('join.button'))}<`, () => `>${esc(t('join.with', { label: event.conference.label }))}<`)}<span class="sub" style="overflow-wrap:anywhere">${esc(clip(event.conference.url.replace(/^https:\/\//, ''), 60))}</span></div></div>`)
         }
         if (event.location) rows.push(`<div class="row">${icon('pin', 16)}<div style="overflow-wrap:anywhere">${esc(event.location)}</div></div>`)
         if (event.room) rows.push(`<div class="row">${icon('door', 16)}<div>${esc(event.room)}</div></div>`)
         const people = event.attendees || []
         if (people.length) {
           const counts = people.reduce((acc, p) => ((acc[p.response] = (acc[p.response] || 0) + 1), acc), {})
-          const summary = [counts.accepted && `${counts.accepted} yes`, counts.tentative && `${counts.tentative} maybe`, counts.declined && `${counts.declined} no`, counts.needsAction && `${counts.needsAction} awaiting`].filter(Boolean).join(', ')
+          const summary = ['accepted', 'tentative', 'declined', 'needsAction'].filter((r) => counts[r]).map((r) => t(`count.${r}`, { n: counts[r] })).join(', ')
           const list = people.slice(0, 12).map((p) => {
             const [ic, color, title] = RESPONSE_ICON[p.response] ?? RESPONSE_ICON.needsAction
-            const role = [p.self ? 'you' : '', p.organizer ? 'organizer' : '', p.optional ? 'optional' : ''].filter(Boolean).join(', ')
+            const role = [p.self ? t('event.you') : '', p.organizer ? t('event.organizer') : '', p.optional ? t('event.optional') : ''].filter(Boolean).join(', ')
             return `<div class="person"><span class="avatar" style="background:${avatarColor(p.email || p.name)}" title="${esc(title)}">${esc(initials(p.name))}<i style="color:${color}">${icon(ic, 10)}</i></span><span class="name">${esc(p.name)}</span>${role ? `<span class="role">${esc(role)}</span>` : ''}</div>`
           })
-          const more = people.length > 12 || event.attendeesOmitted ? `<div class="sub">and ${people.length > 12 ? people.length - 12 : 'more'} others</div>` : ''
-          rows.push(`<div class="row">${icon('people', 16)}<div class="people"><div class="sub">${people.length} guests · ${esc(summary)}</div>${list.join('')}${more}</div></div>`)
+          const more = people.length > 12 || event.attendeesOmitted ? `<div class="sub">${esc(people.length > 12 ? t('event.moreGuests', { n: people.length - 12 }) : t('event.someMoreGuests'))}</div>` : ''
+          rows.push(`<div class="row">${icon('people', 16)}<div class="people"><div class="sub">${esc(t('event.guests', { n: people.length }))} · ${esc(summary)}</div>${list.join('')}${more}</div></div>`)
         }
         if (event.self?.response) rows.push(renderAnswer(event))
         if (event.description) rows.push(`<div class="row">${icon('notes', 16)}<div class="notes">${esc(event.description)}</div></div>`)
-        if (event.htmlLink) rows.push(`<div class="row">${icon('external', 16)}<div><button class="linkish" data-url="${esc(event.htmlLink)}">Open in Google Calendar</button></div></div>`)
+        if (event.htmlLink) rows.push(`<div class="row">${icon('external', 16)}<div><button class="linkish" data-url="${esc(event.htmlLink)}">${esc(t('event.open'))}</button></div></div>`)
         return `<div class="details">${rows.join('')}</div>`
       }
 
       // "Going? Yes No Maybe", as Google Calendar asks it. Writes only on a press.
-      const ANSWERS = [['accepted', 'Yes'], ['declined', 'No'], ['tentative', 'Maybe']]
+      const ANSWERS = [['accepted', t('answer.yes')], ['declined', t('answer.no')], ['tentative', t('answer.maybe')]]
       function renderAnswer(event) {
         const current = event.self.response
         const canAnswer = snap.capabilities?.rsvp && !event.organizer?.self && event.self.email !== undefined
         if (!canAnswer) {
           const [, , label] = RESPONSE_ICON[current] ?? RESPONSE_ICON.needsAction
-          return `<div class="row">${icon('check', 16)}<div>Your answer: ${esc(label)}</div></div>`
+          return `<div class="row">${icon('check', 16)}<div>${esc(t('answer.current', { answer: label }))}</div></div>`
         }
         if (snap.backend === 'google' && auth?.missingScopes?.length) {
-          const action = login.url ? `<button class="btn primary" id="signin" style="height:28px">Sign in with Google</button>` : `<button class="linkish" id="reauth">Connect Google again to answer invitations</button>`
-          return `<div class="row">${icon('check', 16)}<div style="display:grid;gap:6px;justify-items:start"><span>Your answer: ${esc((RESPONSE_ICON[current] ?? RESPONSE_ICON.needsAction)[2])}</span>${action}${login.error ? `<span class="error">${esc(login.error)}</span>` : ''}</div></div>`
+          const action = login.url ? `<button class="btn primary" id="signin" style="height:28px">${esc(t('connect.signIn'))}</button>` : `<button class="linkish" id="reauth">${esc(t('answer.reconnect'))}</button>`
+          return `<div class="row">${icon('check', 16)}<div style="display:grid;gap:6px;justify-items:start"><span>${esc(t('answer.current', { answer: (RESPONSE_ICON[current] ?? RESPONSE_ICON.needsAction)[2] }))}</span>${action}${login.error ? `<span class="error">${esc(login.error)}</span>` : ''}</div></div>`
         }
         const sending = answering === event.id
         const buttons = ANSWERS.map(([value, label]) => `<button data-answer="${value}" data-event="${esc(event.id)}" data-calendar="${esc(event.calendarId)}" aria-pressed="${current === value}"${sending ? ' disabled' : ''}>${current === value ? icon('check', 12) : ''}${label}</button>`).join('')
         const error = answerError?.id === event.id ? `<div class="error" role="alert">${esc(answerError.message)}</div>` : ''
-        return `<div class="row">${icon('check', 16)}<div style="display:grid;gap:6px"><div class="rsvp" role="group" aria-label="Your answer"><span class="q">Going?</span>${buttons}</div>${error}</div></div>`
+        return `<div class="row">${icon('check', 16)}<div style="display:grid;gap:6px"><div class="rsvp" role="group" aria-label="${esc(t('answer.label'))}"><span class="q">${esc(t('answer.question'))}</span>${buttons}</div>${error}</div></div>`
       }
 
       async function answer(eventId, calendarId, response) {
@@ -603,7 +612,7 @@
         try {
           snap = await request('event.respond', { id: eventId, calendarId, response })
         } catch (error) {
-          answerError = { id: eventId, message: error?.message || 'Your answer didn’t go through.' }
+          answerError = { id: eventId, message: error?.message || t('answer.failed') }
         } finally {
           answering = null
         }
@@ -613,18 +622,18 @@
       // The sample week is made up: say so, and show the way to the person's own calendar.
       function renderSampleCard() {
         const mac = auth?.platform === 'darwin' || navigator.platform.startsWith('Mac')
-        return `<section class="promo" aria-label="Sample week">
-          <div><strong>This is a made-up sample week.</strong> Connect your calendar to see your own meetings here.</div>
-          <div class="actions"><button class="btn primary" data-backend="google">Connect Google Calendar</button>${mac ? '<button class="linkish" data-backend="eventkit">Use this Mac’s calendars</button>' : ''}</div>
+        return `<section class="promo" aria-label="${esc(t('source.sample'))}">
+          <div>${t('sample.notice')}</div>
+          <div class="actions"><button class="btn primary" data-backend="google">${esc(t('connect.button'))}</button>${mac ? `<button class="linkish" data-backend="eventkit">${esc(t('source.useMac'))}</button>` : ''}</div>
         </section>`
       }
 
-      const SOURCE = { google: 'Google Calendar', eventkit: 'Mac calendars', sample: 'Sample week' }
+      const SOURCE = { google: 'Google Calendar', eventkit: t('source.eventkit'), sample: t('source.sample') }
       function renderFoot() {
         const shown = (snap.calendars || []).filter((c) => c.shown).length
-        const updated = snap.fetchedAt ? `updated ${time(snap.fetchedAt)}` : ''
-        const toGoogle = snap.backend !== 'google' ? `<span>·</span><button class="linkish" data-backend="google">Connect Google Calendar</button>` : ''
-        return `<footer class="foot tabular"><span>${esc(SOURCE[snap.backend] || '')}</span><span>·</span><span>${shown} of ${(snap.calendars || []).length} calendars</span>${updated ? `<span>·</span><span>${esc(updated)}</span>` : ''}${toGoogle}</footer>`
+        const updated = snap.fetchedAt ? t('calendars.updated', { time: time(snap.fetchedAt) }) : ''
+        const toGoogle = snap.backend !== 'google' ? `<span>·</span><button class="linkish" data-backend="google">${esc(t('connect.button'))}</button>` : ''
+        return `<footer class="foot tabular"><span>${esc(SOURCE[snap.backend] || '')}</span><span>·</span><span>${esc(t('calendars.shown', { shown, n: (snap.calendars || []).length }))}</span>${updated ? `<span>·</span><span>${esc(updated)}</span>` : ''}${toGoogle}</footer>`
       }
 
       // ---------- Google setup ----------
@@ -634,26 +643,26 @@
         const mac = auth?.platform === 'darwin' || (!auth && navigator.platform.startsWith('Mac'))
         const redirect = auth?.redirectUri || 'http://127.0.0.1:43119/callback'
         draw(main, `<div class="sheet">
-          <div class="hero">${icon('sheet', 40)}<h2>${ended ? 'Connect Google Calendar again' : 'Connect Google Calendar'}</h2><p>${esc(ended ? snap.message : 'See your meetings, join calls and get reminders without leaving Orca. It takes about five minutes, once.')}</p></div>
-          <details class="help" id="help"${clientId ? '' : ' open'}><summary>Create your Google sign-in (once)</summary>
+          <div class="hero">${icon('sheet', 40)}<h2>${esc(t(ended ? 'connect.again' : 'connect.button'))}</h2><p>${esc(ended ? snap.message : t('connect.intro'))}</p></div>
+          <details class="help" id="help"${clientId ? '' : ' open'}><summary>${esc(t('connect.help'))}</summary>
             <ol class="steps">
-              <li>Open <button class="linkish" data-url="https://console.cloud.google.com/projectcreate">console.cloud.google.com</button> with your work account and create a project, e.g. “Orca Calendar”. Keep your company as its organization.</li>
-              <li>APIs &amp; Services → Library → <b>Google Calendar API</b> → Enable. To see your Google Tasks too, also enable <b>Google Tasks API</b>.</li>
-              <li>Google Auth Platform → Get started. Audience: <b>Internal</b> (your company only, no expiry). If Internal isn't offered, pick External and add yourself under Test users; you'll reconnect every 7 days.</li>
-              <li>Data Access → Add scopes: <code>calendar.calendarlist.readonly</code> and <code>${auth?.rsvp === false ? 'calendar.events.readonly' : 'calendar.events'}</code>${auth?.rsvp === false ? '' : ' (lets you answer invitations; turn off “Answer invitations” in Settings for read-only)'}. For Google Tasks, also <code>${auth?.completeTasks === false ? 'tasks.readonly' : 'tasks'}</code>.</li>
-              <li>Clients → Create client → Application type <b>Desktop app</b> → Create. Copy the client ID and the client secret below.</li>
+              <li>${t('connect.step1', { link: '<button class="linkish" data-url="https://console.cloud.google.com/projectcreate">console.cloud.google.com</button>' })}</li>
+              <li>${t('connect.step2')}</li>
+              <li>${t('connect.step3')}</li>
+              <li>${t('connect.step4', { events: auth?.rsvp === false ? 'calendar.events.readonly' : 'calendar.events', note: auth?.rsvp === false ? '' : t('connect.step4Note'), tasks: auth?.completeTasks === false ? 'tasks.readonly' : 'tasks' })}</li>
+              <li>${t('connect.step5')}</li>
             </ol>
           </details>
-          <label class="field">Client ID<input id="cid" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com" value="${esc(clientId)}" /></label>
-          <label class="field">Client secret${auth?.hasSecret ? ' <span>(saved; paste a new one to replace it)</span>' : ''}<input id="csecret" type="password" autocomplete="off" spellcheck="false" placeholder="${auth?.hasSecret ? '••••••••' : 'GOCSPX-…'}" /></label>
+          <label class="field">${esc(t('connect.clientId'))}<input id="cid" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com" value="${esc(clientId)}" /></label>
+          <label class="field">${esc(t('connect.clientSecret'))}${auth?.hasSecret ? ` <span>${esc(t('connect.secretSaved'))}</span>` : ''}<input id="csecret" type="password" autocomplete="off" spellcheck="false" placeholder="${auth?.hasSecret ? '••••••••' : 'GOCSPX-…'}" /></label>
           <div class="actions">
-            ${login.url ? `<button class="btn primary" id="signin">Sign in with Google</button><span class="sub" style="color:var(--muted);font-size:12px">Opens your browser</span>` : `<button class="btn primary" id="continue"${login.busy ? ' disabled' : ''}>Continue</button>`}
+            ${login.url ? `<button class="btn primary" id="signin">${esc(t('connect.signIn'))}</button><span class="sub" style="color:var(--muted);font-size:12px">${esc(t('connect.opensBrowser'))}</span>` : `<button class="btn primary" id="continue"${login.busy ? ' disabled' : ''}>${esc(t('connect.continue'))}</button>`}
           </div>
           ${login.error ? `<div class="error" role="alert">${esc(login.error)}</div>` : ''}
-          <p style="font-size:12px">The secret stays in Orca's encrypted store on this computer. Google sends you back to <span class="mono">${esc(redirect)}</span>. If your company's admin blocks the sign-in, they can trust the client ID under Admin console → Security → API controls.</p>
+          <p style="font-size:12px">${t('connect.privacy', { redirect: `<span class="mono">${esc(redirect)}</span>` })}</p>
           <div class="alt">
-            ${mac ? `<button class="linkish" data-backend="eventkit">Use this Mac's calendars instead (no setup)</button>` : ''}
-            <button class="linkish" data-backend="sample">Try it with a sample week</button>
+            ${mac ? `<button class="linkish" data-backend="eventkit">${esc(t('source.useMacInstead'))}</button>` : ''}
+            <button class="linkish" data-backend="sample">${esc(t('source.trySample'))}</button>
           </div>
         </div>`)
       }
@@ -671,7 +680,7 @@
           login = { ...login, url, busy: false }
           auth = await request('auth.info').catch(() => auth)
         } catch (error) {
-          login = { ...login, busy: false, error: error?.message || 'That didn’t work.' }
+          login = { ...login, busy: false, error: error?.message || t('error.failed') }
         }
         renderConnect()
       }
@@ -681,14 +690,14 @@
         let tries = 0
         login.polling = setInterval(async () => {
           tries++
-          const status = await request('auth.status').catch(() => ({ status: 'failed', message: 'Calendar stopped answering.' }))
+          const status = await request('auth.status').catch(() => ({ status: 'failed', message: t('login.stopped') }))
           if (status.status === 'connected') {
             clearInterval(login.polling)
             login = { url: null, error: null, busy: false, polling: null }
             await load(true)
           } else if (status.status === 'failed' || tries > 90) {
             clearInterval(login.polling)
-            login = { url: null, error: status.message || 'The login timed out.', busy: false, polling: null }
+            login = { url: null, error: status.message || t('login.timedOut'), busy: false, polling: null }
             render()
           }
         }, 2000)
@@ -696,17 +705,17 @@
 
       // ---------- Mac access ----------
       function renderMacAccess() {
-        draw(main, `<div class="sheet"><div class="hero">${icon('lock', 40)}<h2>Read this Mac's calendars</h2><p>${esc(snap.message)}</p>
-          <div class="actions" style="justify-content:center"><button class="btn primary" id="allow">Allow access</button></div>
-          <p style="font-size:12px">Shows the accounts you added in System Settings → Internet Accounts: Google, Exchange, iCloud.</p></div>
-          <div class="alt"><button class="linkish" data-backend="google">Connect Google Calendar instead</button><button class="linkish" data-backend="sample">Try it with a sample week</button></div></div>`)
+        draw(main, `<div class="sheet"><div class="hero">${icon('lock', 40)}<h2>${esc(t('mac.title'))}</h2><p>${esc(snap.message)}</p>
+          <div class="actions" style="justify-content:center"><button class="btn primary" id="allow">${esc(t('mac.allow'))}</button></div>
+          <p style="font-size:12px">${esc(t('mac.accounts'))}</p></div>
+          <div class="alt"><button class="linkish" data-backend="google">${esc(t('connect.instead'))}</button><button class="linkish" data-backend="sample">${esc(t('source.trySample'))}</button></div></div>`)
       }
 
       function renderMessage() {
-        const title = { 'no-access': 'Calendar access is off', unsupported: 'Not available here', offline: 'Can’t reach your calendar', 'rate-limited': 'Taking a short break' }[snap.status] || 'Something went wrong'
+        const title = { 'no-access': t('message.noAccess'), unsupported: t('message.unsupported'), offline: t('message.offline'), 'rate-limited': t('message.rateLimited') }[snap.status] || t('message.other')
         draw(main, `<div class="sheet"><div class="hero">${icon('sheet', 40)}<h2>${esc(title)}</h2><p>${esc(snap.message || '')}</p>
-          <div class="actions" style="justify-content:center"><button class="btn" id="retry">Try again</button></div></div>
-          <div class="alt">${snap.backend !== 'google' ? '<button class="linkish" data-backend="google">Connect Google Calendar instead</button>' : ''}${snap.backend !== 'sample' ? '<button class="linkish" data-backend="sample">Try it with a sample week</button>' : ''}</div></div>`)
+          <div class="actions" style="justify-content:center"><button class="btn" id="retry">${esc(t('message.retry'))}</button></div></div>
+          <div class="alt">${snap.backend !== 'google' ? `<button class="linkish" data-backend="google">${esc(t('connect.instead'))}</button>` : ''}${snap.backend !== 'sample' ? `<button class="linkish" data-backend="sample">${esc(t('source.trySample'))}</button>` : ''}</div></div>`)
       }
 
       // ---------- calendars sheet ----------
@@ -717,20 +726,20 @@
           groups.get(c.account).push(c)
         }
         const mac = auth?.platform === 'darwin' || navigator.platform.startsWith('Mac')
-        const sources = [['google', 'Google'], ...(mac ? [['eventkit', 'Mac']] : []), ['sample', 'Sample']]
-        const list = [...groups].map(([account, cals]) => `<div class="section-title">${esc(account || 'Calendars')}</div>` + cals.map((c) => `
+        const sources = [['google', 'Google'], ...(mac ? [['eventkit', 'Mac']] : []), ['sample', t('source.sampleShort')]]
+        const list = [...groups].map(([account, cals]) => `<div class="section-title">${esc(account || t('panel.calendars'))}</div>` + cals.map((c) => `
             <label class="cal" style="--c:${safeColor(c.color)}"><input type="checkbox" data-cal="${esc(c.id)}"${c.shown ? ' checked' : ''} /><span class="box">${icon('check', 14)}</span><span class="t">${esc(c.title)}</span></label>`).join('')).join('')
         draw(main, `<div class="sheet">
-          <div class="section-title">Source</div>
-          <div class="seg" role="group" aria-label="Calendar source">${sources.map(([id, label]) => `<button data-backend="${id}" aria-pressed="${snap.backend === id}">${label}</button>`).join('')}</div>
-          ${list || '<p>No calendars to pick yet.</p>'}
+          <div class="section-title">${esc(t('source.title'))}</div>
+          <div class="seg" role="group" aria-label="${esc(t('source.label'))}">${sources.map(([id, label]) => `<button data-backend="${id}" aria-pressed="${snap.backend === id}">${label}</button>`).join('')}</div>
+          ${list || `<p>${esc(t('calendars.none'))}</p>`}
           ${renderTaskSection()}
-          <div class="section-title">View</div>
-          <div class="switch-row"><span>Days to show</span><select class="days" id="days">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}"${n === snap.days ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
-          <label class="cal" style="--c:var(--today)"><input type="checkbox" id="declined"${snap.showDeclined ? ' checked' : ''} /><span class="box">${icon('check', 14)}</span><span class="t">Show declined events</span></label>
-          ${snap.backend === 'google' && auth?.connected ? '<div class="alt"><button class="linkish" id="disconnect">Disconnect Google</button></div>' : ''}
-          <div class="actions"><button class="btn primary" id="done">Done</button></div>
-          <p style="font-size:12px">Reminders and the source are also in Orca Settings → Calendar.</p>
+          <div class="section-title">${esc(t('view.title'))}</div>
+          <div class="switch-row"><span>${esc(t('view.days'))}</span><select class="days" id="days">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}"${n === snap.days ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+          <label class="cal" style="--c:var(--today)"><input type="checkbox" id="declined"${snap.showDeclined ? ' checked' : ''} /><span class="box">${icon('check', 14)}</span><span class="t">${esc(t('view.declined'))}</span></label>
+          ${snap.backend === 'google' && auth?.connected ? `<div class="alt"><button class="linkish" id="disconnect">${esc(t('connect.disconnect'))}</button></div>` : ''}
+          <div class="actions"><button class="btn primary" id="done">${esc(t('view.done'))}</button></div>
+          <p style="font-size:12px">${esc(t('view.more'))}</p>
         </div>`)
       }
 
@@ -790,7 +799,7 @@
           case 'reauth':
             return void request('auth.start', {})
               .then(({ url }) => ((login = { ...login, url, error: null }), render()))
-              .catch((error) => ((login = { ...login, error: error?.message || 'That didn’t work.' }), render()))
+              .catch((error) => ((login = { ...login, error: error?.message || t('error.failed') }), render()))
           case 'retry':
             return void load(true)
           case 'disconnect':
@@ -814,7 +823,7 @@
       setTimeout(tick, 60_000 - (Date.now() % 60_000) + 50)
 
       orca.plugin?.on?.('agenda.changed', () => {
-        if (!busy) load()
+        if (!busy) load(false, false)
       })
       orca.on?.('theme', () => render())
       renderLoading()

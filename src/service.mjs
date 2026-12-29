@@ -18,6 +18,7 @@
 //
 // Tasks are an extra: nothing on the tasks side changes status, message or events.
 import { addDays, dayKey, startOfDay } from '../shared/agenda.mjs'
+import { t } from '../shared/i18n.mjs'
 import { CalendarError, toCalendarError } from './errors.mjs'
 
 export const BACKEND_IDS = Object.freeze(['google', 'eventkit', 'sample'])
@@ -87,7 +88,7 @@ export function createService({ backends, taskSources = {}, taskAccess = async (
       const shown = taskLists.filter((l) => l.shown)
       const { tasks, failed = [] } = shown.length ? await source.tasks({ today, end, lists: shown }) : { tasks: [] }
       if (failed.length) {
-        const message = `Couldn’t read ${failed.length === 1 ? 'the task list' : 'the task lists'} ${failed.map((t) => `“${t}”`).join(', ')}. Calendar tries again at the next refresh.`
+        const message = t('tasks.listsFailed', { n: failed.length, lists: failed.map((title) => `“${title}”`).join(', ') })
         logTasks(`${id}: tasks: ${message}`)
         return { part: { tasks, taskLists, tasksStatus: 'error', tasksMessage: message }, canTick }
       }
@@ -107,7 +108,7 @@ export function createService({ backends, taskSources = {}, taskAccess = async (
   function settleTasks(id, read) {
     let timer
     const late = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(lastTasks(id, { tasksStatus: 'error', tasksMessage: 'Google Tasks is slow to answer. Calendar tries again at the next refresh.' })), tasksWaitMs)
+      timer = setTimeout(() => resolve(lastTasks(id, { tasksStatus: 'error', tasksMessage: t('tasks.slow') })), tasksWaitMs)
     })
     return Promise.race([read, late]).finally(() => clearTimeout(timer))
   }
@@ -172,8 +173,9 @@ export function createService({ backends, taskSources = {}, taskAccess = async (
       return snapshot
     },
 
-    // Reads the calendar now. Concurrent calls share one read.
-    load() {
+    // Reads the calendar now. Concurrent calls share one read, unless `fresh` (the language changed).
+    load({ fresh = false } = {}) {
+      if (fresh) generation++
       if (loading && loadingGeneration === generation) return loading
       const mine = generation
       loadingGeneration = mine
@@ -199,7 +201,7 @@ export function createService({ backends, taskSources = {}, taskAccess = async (
     },
 
     async select(id) {
-      if (id !== 'auto' && !BACKEND_IDS.includes(id)) throw new Error(`Unknown backend: ${id}`)
+      if (id !== 'auto' && !BACKEND_IDS.includes(id)) throw new Error(t('source.unknown', { id }))
       await settings.set('backend', id)
       snapshot = null
       generation++
@@ -210,10 +212,10 @@ export function createService({ backends, taskSources = {}, taskAccess = async (
     async respond(eventId, calendarId, response) {
       const snap = snapshot ?? (await this.load())
       const event = snap.events.find((e) => e.id === eventId && e.calendarId === calendarId)
-      if (!event) throw new CalendarError('invalid', 'That event isn’t in the agenda any more. Refresh and try again.')
+      if (!event) throw new CalendarError('invalid', t('answer.gone'))
       const backend = backends[snap.backend]
-      if (!backend?.respond || !backend.capabilities?.rsvp) throw new CalendarError('invalid', 'This calendar source can’t answer invitations. Connect Google Calendar to answer them from Orca.')
-      if (!snap.capabilities?.rsvp) throw new CalendarError('invalid', 'Turn on “Answer invitations” in Orca Settings → Calendar to answer from Orca.')
+      if (!backend?.respond || !backend.capabilities?.rsvp) throw new CalendarError('invalid', t('answer.unsupported'))
+      if (!snap.capabilities?.rsvp) throw new CalendarError('invalid', t('answer.off'))
       const answered = await backend.respond(event, response)
       const response_ = answered?.self?.response ?? response
       snapshot = { ...snap, events: snap.events.map((e) => (e === event ? { ...e, self: { ...e.self, response: response_ } } : e)) }
@@ -233,13 +235,13 @@ export function createService({ backends, taskSources = {}, taskAccess = async (
     async completeTask(taskId, listId, done) {
       const snap = snapshot ?? (await this.load())
       const task = (snap.tasks ?? []).find((t) => t.id === taskId && t.listId === listId)
-      if (!task) throw new CalendarError('invalid', 'That task isn’t in the agenda any more. Refresh and try again.')
+      if (!task) throw new CalendarError('invalid', t('tasks.gone'))
       const source = taskSources[snap.backend]
-      if (!source?.setDone) throw new CalendarError('invalid', 'This calendar source can’t tick off tasks.')
-      if (snap.tasksStatus === 'api-disabled') throw new CalendarError('invalid', snap.tasksMessage || 'Turn on the Google Tasks API in your Google Cloud project.')
-      if (snap.tasksStatus === 'no-scope') throw new CalendarError('invalid', 'Your Google login can’t tick off tasks. Connect Google again and allow Google Tasks.')
+      if (!source?.setDone) throw new CalendarError('invalid', t('tasks.unsupported'))
+      if (snap.tasksStatus === 'api-disabled') throw new CalendarError('invalid', snap.tasksMessage || t('tasks.enableApi'))
+      if (snap.tasksStatus === 'no-scope') throw new CalendarError('invalid', t('tasks.noPermission'))
       if (!snap.capabilities?.completeTasks) {
-        throw new CalendarError('invalid', (await read('completeTasks')) === false ? 'Turn on “Tick off tasks” in Orca Settings → Calendar to tick tasks from Orca.' : 'Your Google login can’t tick off tasks. Connect Google again and allow Google Tasks.')
+        throw new CalendarError('invalid', (await read('completeTasks')) === false ? t('tasks.off') : t('tasks.noPermission'))
       }
       const changed = await source.setDone(task, Boolean(done))
       snapshot = { ...snap, tasks: snap.tasks.map((t) => (t === task ? { ...t, done: changed?.done ?? Boolean(done), completedAt: changed?.completedAt ?? null } : t)) }

@@ -3,6 +3,7 @@
 // worker restart doesn't repeat it.
 import { counts } from '../shared/agenda.mjs'
 import { clip, formatDuration, formatRange, where } from '../shared/format.mjs'
+import { t } from '../shared/i18n.mjs'
 
 const KEY = 'notified'
 const KEEP_MS = 2 * 24 * 3600_000
@@ -49,7 +50,7 @@ export function createReminders({ host, storage, format = () => ({}), log = () =
         done[key] = event.start
         changed = true
         const left = event.start - now
-        const title = clip(event.title || 'Busy', 80) + (left < 60_000 ? ' starts now' : ` in ${formatDuration(left)}`)
+        const title = t(left < 60_000 ? 'reminder.now' : 'reminder.in', { title: clip(event.title || t('event.busy'), 80), duration: formatDuration(left) })
         const body = [formatRange(event.start, event.end, format()), where(event)].filter(Boolean).join(' · ')
         try {
           await host.call('notifications.show', { title, body })

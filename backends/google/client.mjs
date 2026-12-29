@@ -2,6 +2,7 @@
 // with `base` and `api`. A 401 refreshes the token once; a second 401 ends the login. Errors become
 // CalendarErrors with a sentence the panel shows, and a `reason` ('api-disabled', 'scope') for
 // callers that treat those apart.
+import { t } from '../../shared/i18n.mjs'
 import { CalendarError, MESSAGES } from '../../src/errors.mjs'
 
 export const CALENDAR_BASE = 'https://www.googleapis.com/calendar/v3'
@@ -31,7 +32,7 @@ export function createClient({ auth, fetchImpl = globalThis.fetch, base = CALEND
     if (response.ok) return data
     if (response.status === 401) {
       if (!retried) return send(method, path, { query, body }, true)
-      if (!endsLogin) throw new CalendarError('error', `${api} refused the Google login. Calendar tries again at the next refresh.`, { reason: 'unauthorized' })
+      if (!endsLogin) throw new CalendarError('error', t('error.refused', { api }), { reason: 'unauthorized' })
       await auth.expire()
       throw new CalendarError('unauthenticated', MESSAGES.unauthenticated)
     }
@@ -40,13 +41,13 @@ export function createClient({ auth, fetchImpl = globalThis.fetch, base = CALEND
       throw new CalendarError('rate-limited', MESSAGES.rateLimited, { retryAfterMs: 60_000 })
     }
     if (reason === 'accessNotConfigured' || /has not been used in project|is disabled/.test(data?.error?.message ?? '')) {
-      throw new CalendarError('error', `Enable the ${api} API in your Google Cloud project (APIs & Services → Library → ${api} API → Enable), wait a minute, then refresh.`, { reason: 'api-disabled' })
+      throw new CalendarError('error', t('error.enableApi', { api }), { reason: 'api-disabled' })
     }
     if (response.status === 403 && /insufficient|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(reason + (data?.error?.message ?? ''))) {
-      throw new CalendarError('unauthenticated', 'Calendar needs a permission your Google login didn’t give. Connect again and allow it.', { reason: 'scope' })
+      throw new CalendarError('unauthenticated', t('error.scope'), { reason: 'scope' })
     }
     const detail = String(data?.error?.message ?? `HTTP ${response.status}`).slice(0, 200)
-    throw new CalendarError('error', `${api} answered: ${detail}`, { status: response.status })
+    throw new CalendarError('error', t('error.api', { api, detail }), { status: response.status })
   }
 
   return {

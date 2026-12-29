@@ -5,6 +5,7 @@
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { addDays, dayKey } from '../../shared/agenda.mjs'
+import { t } from '../../shared/i18n.mjs'
 import { findConference } from '../../shared/links.mjs'
 import { CalendarError, MESSAGES } from '../../src/errors.mjs'
 
@@ -39,7 +40,7 @@ const ACCESS = {
 const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '')
 
 const person = (p) => ({
-  name: text(p.name, 120) || text(p.email, 120) || 'Guest',
+  name: text(p.name, 120) || text(p.email, 120) || t('event.guest'),
   email: text(p.email, 200) || null,
   response: p.response ?? 'needsAction',
   self: p.self === true,
@@ -62,7 +63,7 @@ export function normalizeEventKit(raw, calendar, { timeZone } = {}) {
   return {
     id: `${text(raw.id, 512)}@${raw.start}`,
     calendarId: raw.calendarId,
-    title: text(raw.title, 300) || '(No title)',
+    title: text(raw.title, 300) || t('event.noTitle'),
     color: calendar?.color ?? GREY,
     allDay,
     // EventKit ends an all-day event at 23:59:59 of its last day; the agenda wants the day after.
@@ -94,9 +95,9 @@ export function createEventKitBackend({ run = runOsascript, platform = process.p
       out = JSON.parse(await run(args, options))
     } catch (error) {
       if (error?.killed || error?.signal === 'SIGTERM') throw new CalendarError('error', MESSAGES.timeout)
-      throw new CalendarError('error', `Couldn’t read the Mac’s calendars: ${String(error?.message ?? error).slice(0, 200)}`)
+      throw new CalendarError('error', t('mac.readFailed', { detail: String(error?.message ?? error).slice(0, 200) }))
     }
-    if (out.error) throw new CalendarError('error', `Couldn’t read the Mac’s calendars: ${String(out.error).slice(0, 200)}`)
+    if (out.error) throw new CalendarError('error', t('mac.readFailed', { detail: String(out.error).slice(0, 200) }))
     if (out.status !== 'fullAccess' && args[0] !== 'request' && args[0] !== 'status') throw (ACCESS[out.status] ?? ACCESS.denied)()
     return out
   }
@@ -120,12 +121,12 @@ export function createEventKitBackend({ run = runOsascript, platform = process.p
       const { calendars } = await call(['calendars'])
       const list = (calendars ?? []).map((c) => ({
         id: c.id,
-        title: text(c.title, 200) || 'Calendar',
+        title: text(c.title, 200) || t('panel.title'),
         color: HEX.test(c.color ?? '') ? c.color : GREY,
         primary: false,
         // Birthdays are noise in a meeting agenda; the picker can turn them on.
         selected: c.type !== BIRTHDAYS,
-        account: text(c.account, 120) || 'On My Mac'
+        account: text(c.account, 120) || t('calendars.onMyMac')
       }))
       for (const c of list) known.set(c.id, c)
       return list
