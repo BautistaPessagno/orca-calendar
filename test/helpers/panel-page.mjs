@@ -6,7 +6,7 @@
 //
 // In the script: `wait(ms)`, `type(id, text)`, `press(selector)`, `post(event)` (a worker post),
 // `theme()` (Orca's theme event), `calls` (every request: { name, input }), `done(value)`.
-// Set PANEL_HTML to run another copy of the panel (to check a test fails on old code).
+// `locale` is Orca's (default en-US). Set PANEL_HTML to run another copy of the panel (to check a test fails on old code).
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize } from 'node:path'
@@ -16,7 +16,7 @@ import { CHROME, runChrome } from '../../scripts/chrome.mjs'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 export const hasChrome = existsSync(CHROME)
 
-const harness = (responses, script) => `<!doctype html><html class="light"><head><meta charset="utf-8">
+const harness = (responses, script, locale) => `<!doctype html><html class="light"><head><meta charset="utf-8">
 <style>html{width:360px}</style>
 <script>
 const responses = ${JSON.stringify(responses)}
@@ -24,7 +24,7 @@ const calls = []
 const listeners = {}
 const themeListeners = []
 window.orca = {
-  locale: 'en-US',
+  locale: ${JSON.stringify(locale)},
   plugin: {
     request: async (name, input) => {
       calls.push({ name, input: input === undefined ? null : input })
@@ -58,9 +58,9 @@ window.addEventListener('load', () => setTimeout(async () => {
 }, 300))
 </script></head><body></body></html>`
 
-export async function runPanel({ responses, script, panel = process.env.PANEL_HTML || join(ROOT, 'panel', 'index.html') }) {
+export async function runPanel({ responses, script, locale = 'en-US', panel = process.env.PANEL_HTML || join(ROOT, 'panel', 'index.html') }) {
   const html = readFileSync(panel, 'utf8')
-  const page = html.replace('<html>', '').replace('<!doctype html>', harness(responses, script).replace('</body></html>', ''))
+  const page = html.replace('<html>', '').replace('<!doctype html>', harness(responses, script, locale).replace('</body></html>', ''))
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://x').pathname
     if (path === '/panel/index.html') {

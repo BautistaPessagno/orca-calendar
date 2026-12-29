@@ -3,7 +3,7 @@
 // reminders. The status bar item keeps this worker running while the plugin is enabled.
 //
 // Panel requests (orca.plugin.request):
-//   agenda.get        { refresh? }           → Snapshot (src/service.mjs)
+//   agenda.get        { refresh?, locale? }  → Snapshot (src/service.mjs); locale: Orca's, which only panels know
 //   calendars.set     { id, shown }          → Snapshot
 //   backend.select    { backend }            → Snapshot; 'auto' | 'google' | 'eventkit' | 'sample'
 //   prefs.set         { key, value }         → Snapshot; key 'days' | 'showDeclined'
@@ -22,6 +22,7 @@ import { createGoogleBackend } from './backends/google/backend.mjs'
 import { createClient } from './backends/google/client.mjs'
 import { TASKS_BASE, createGoogleTasks } from './backends/google/tasks.mjs'
 import { createSampleBackend, createSampleTasks } from './backends/sample.mjs'
+import { currentLanguage, setLocale, t } from './shared/i18n.mjs'
 import { createReminders } from './src/reminders.mjs'
 import { BLOCKING, createService } from './src/service.mjs'
 import { createTicker } from './src/status-bar.mjs'
@@ -33,6 +34,7 @@ const RETRY_MS = 60_000
 // action re-reads at once; this slow re-read only catches a change made outside Orca.
 const BLOCKED_RETRY_MS = 15 * 60_000
 const RESPONSES = ['accepted', 'tentative', 'declined']
+const LOCALE_KEY = 'locale'
 const PREFS = { days: (v) => Math.max(1, Math.min(14, Math.round(Number(v)) || 3)), showDeclined: (v) => v === true }
 
 let stopAll = null
@@ -72,10 +74,18 @@ export default function activate(orca, deps = {}) {
   }
   const service = createService({ backends, taskSources, taskAccess, settings: orca.settings, storage: orca.storage, googleReady, platform: deps.platform, now, log })
 
+  // Orca's locale comes from the panel, the only one Orca tells; it's kept for the status bar and
+  // the reminders of the next start. In English, times stay in the system's format.
+  let locale
+  const useLocale = (tag) => (locale = setLocale(tag))
+  const format = () => (currentLanguage() === 'en' ? {} : { locale })
+  const restored = Promise.resolve(orca.storage.get(LOCALE_KEY)).catch(() => null).then(useLocale)
+
   let reminderSettings = { notify: true, notifyMinutes: 5 }
-  const reminders = createReminders({ host: orca.host, storage: orca.storage, log })
+  const reminders = createReminders({ host: orca.host, storage: orca.storage, format, log })
   const ticker = createTicker({
     host: orca.host,
+    format,
     now,
     setTimer,
     clearTimer,
@@ -107,14 +117,21 @@ export default function activate(orca, deps = {}) {
     }
   })
 
-  const current = async ({ refresh = false } = {}) => {
+  const current = async ({ refresh = false, locale: tag } = {}) => {
+    if (typeof tag === 'string' && tag !== locale) {
+      const before = currentLanguage()
+      useLocale(tag)
+      await Promise.resolve(orca.storage.set(LOCALE_KEY, tag)).catch((error) => log(`storage: ${error.message}`))
+      // The last read carries texts in the old language.
+      if (currentLanguage() !== before) return service.load({ fresh: true })
+    }
     const snap = service.snapshot
     if (!refresh && snap && now() - snap.fetchedAt < (REFRESH_MS[snap.backend] ?? RETRY_MS)) return snap
     return service.load()
   }
 
   const handlers = {
-    'agenda.get': (input) => current({ refresh: input?.refresh === true }),
+    'agenda.get': (input) => current({ refresh: input?.refresh === true, locale: input?.locale }),
     'calendars.set': async (input) => {
       await service.setCalendar(String(input?.id ?? ''), input?.shown === true)
       return service.load()
@@ -125,7 +142,7 @@ export default function activate(orca, deps = {}) {
     },
     'prefs.set': async (input) => {
       const clean = PREFS[input?.key]
-      if (!clean) throw Object.assign(new Error('Unknown preference'), { code: 'invalid' })
+      if (!clean) throw Object.assign(new Error(t('view.unknown')), { code: 'invalid' })
       await orca.settings.set(input.key, clean(input.value))
       return service.load()
     },
@@ -147,7 +164,7 @@ export default function activate(orca, deps = {}) {
     },
     // Only from a press on Yes, Maybe or No in the panel.
     'event.respond': async (input) => {
-      if (!RESPONSES.includes(input?.response)) throw Object.assign(new Error('Answer yes, maybe or no.'), { code: 'invalid' })
+      if (!RESPONSES.includes(input?.response)) throw Object.assign(new Error(t('answer.invalid')), { code: 'invalid' })
       return service.respond(String(input?.id ?? ''), String(input?.calendarId ?? ''), input.response)
     },
     'tasks.lists.set': async (input) => {
@@ -156,7 +173,7 @@ export default function activate(orca, deps = {}) {
     },
     // Only from a press on a task's checkbox in the panel.
     'task.complete': async (input) => {
-      if (typeof input?.done !== 'boolean') throw Object.assign(new Error('Say whether the task is done.'), { code: 'invalid' })
+      if (typeof input?.done !== 'boolean') throw Object.assign(new Error(t('tasks.invalid')), { code: 'invalid' })
       return service.completeTask(String(input?.id ?? ''), String(input?.listId ?? ''), input.done)
     },
     'eventkit.request': async () => {
@@ -167,6 +184,7 @@ export default function activate(orca, deps = {}) {
   for (const [name, handler] of Object.entries(handlers)) {
     orca.panels.handle(name, async (input) => {
       try {
+        await restored
         return await handler(input)
       } catch (error) {
         // The panel shows `message` as is; the code tells it what kind of failure it was.
@@ -180,7 +198,7 @@ export default function activate(orca, deps = {}) {
     void service.load()
   })
 
-  void service.load()
+  void restored.then(() => service.load())
 
   stopAll = () => {
     clearTimer(refreshTimer)

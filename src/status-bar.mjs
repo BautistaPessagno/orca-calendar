@@ -4,6 +4,7 @@
 // reads the calendar; the worker hands it events whenever it has new ones.
 import { meetingState } from '../shared/agenda.mjs'
 import { clip, formatDuration, formatRange, where } from '../shared/format.mjs'
+import { t } from '../shared/i18n.mjs'
 
 export const ITEM_ID = 'next-meeting'
 export const LEAD_MS = 60 * 60_000
@@ -30,14 +31,14 @@ export function statusBarView(events, now, options = {}) {
   const shown = pick(events, now, options)
   if (!shown) return null
   const { event, running } = shown
-  const title = clip(event.title || 'Busy', TITLE_MAX)
+  const title = clip(event.title || t('event.busy'), TITLE_MAX)
   const tooltip = describe(event, options)
   if (running) {
-    return { text: `${title} now`, icon: 'calendar', tone: 'accent', tooltip: clip(`${tooltip} · ends in ${formatDuration(event.end - now)}`, TOOLTIP_MAX) }
+    return { text: t('status.now', { title }), icon: 'calendar', tone: 'accent', tooltip: clip(`${tooltip} · ${t('status.endsIn', { duration: formatDuration(event.end - now) })}`, TOOLTIP_MAX) }
   }
   const left = event.start - now
   return {
-    text: `${title} in ${formatDuration(left)}`,
+    text: t('status.in', { title, duration: formatDuration(left) }),
     icon: 'calendar',
     tone: left <= (options.warnMs ?? WARN_MS) ? 'warning' : 'neutral',
     tooltip: clip(tooltip, TOOLTIP_MAX)

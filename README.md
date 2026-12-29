@@ -15,6 +15,7 @@ share link: `orca://plugins/bautistapessagno.calendar?catalog=community`
 - **Answer invitations**: Yes, No or Maybe on a Google Calendar invitation, from the panel.
 - **Google Tasks** on the day they're due, overdue ones on today, with a checkbox to tick them off.
 - **Pick your calendars**, see declined events if you want them, and choose how many days to show.
+- **In English or Spanish**: the panel follows Orca's language.
 
 Not affiliated with Google or Apple.
 

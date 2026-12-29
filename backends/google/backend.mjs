@@ -1,5 +1,6 @@
 // Google Calendar API backend: the calendar list with the person's own colours, and each shown
 // calendar's events with recurring events expanded by Google (singleEvents=true).
+import { t } from '../../shared/i18n.mjs'
 import { findConference } from '../../shared/links.mjs'
 import { CalendarError } from '../../src/errors.mjs'
 
@@ -76,7 +77,7 @@ export function normalizeEvent(item, calendar) {
   return {
     id: text(item.id, 1024),
     calendarId: calendar.id,
-    title: hidden ? 'Busy' : text(item.summary, 300) || '(No title)',
+    title: hidden ? t('event.busy') : text(item.summary, 300) || t('event.noTitle'),
     color,
     allDay,
     start,
@@ -121,9 +122,9 @@ export function createGoogleBackend({ client, log = () => {} }) {
     // instance id), and Google emails the organizer. PATCH would replace the attendee list, so
     // `attendeesOmitted` tells Google the list holds only the participant.
     async respond(event, response) {
-      if (!['accepted', 'tentative', 'declined'].includes(response)) throw new CalendarError('invalid', 'Answer yes, maybe or no.')
-      if (!event?.self?.email) throw new CalendarError('invalid', 'You aren’t a guest of this event, so there is nothing to answer.')
-      if (event.organizer?.self) throw new CalendarError('invalid', 'You organize this event, so there is nothing to answer.')
+      if (!['accepted', 'tentative', 'declined'].includes(response)) throw new CalendarError('invalid', t('answer.invalid'))
+      if (!event?.self?.email) throw new CalendarError('invalid', t('answer.notGuest'))
+      if (event.organizer?.self) throw new CalendarError('invalid', t('answer.ownEvent'))
       const item = await client.patch(
         `/calendars/${encodeURIComponent(event.calendarId)}/events/${encodeURIComponent(event.id)}`,
         { attendeesOmitted: true, attendees: [{ email: event.self.email, responseStatus: response }] },

@@ -8,6 +8,7 @@
 // secrets.set fails and the tokens live in worker memory until the worker stops.
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
+import { t } from '../../shared/i18n.mjs'
 import { CalendarError, MESSAGES } from '../../src/errors.mjs'
 
 const SCOPE = 'https://www.googleapis.com/auth/'
@@ -47,9 +48,9 @@ const page = (title, body) =>
   `<h1 style="font-size:20px">${escape(title)}</h1><p>${escape(body)}</p></body>`
 
 const LOGIN_ERRORS = {
-  access_denied: 'You declined the Google login.',
-  admin_policy_enforced: MESSAGES.blocked,
-  org_internal: 'This OAuth client only accepts accounts of the organization that owns its Google Cloud project. Sign in with that account, or make the client External.'
+  access_denied: () => t('login.declined'),
+  admin_policy_enforced: () => MESSAGES.blocked,
+  org_internal: () => t('login.orgInternal')
 }
 
 export function createAuth({ settings, secrets, protection = async () => 'os-keyring', fetchImpl = globalThis.fetch, now = Date.now, listen = listenLoopback }) {
@@ -153,7 +154,7 @@ export function createAuth({ settings, secrets, protection = async () => 'os-key
       await forget({ ended: true })
       throw new CalendarError('unauthenticated', MESSAGES.unauthenticated)
     }
-    throw new CalendarError('error', `Google did not refresh the login: ${body.error_description ?? body.error ?? 'unknown error'}`)
+    throw new CalendarError('error', t('login.refreshFailed', { detail: body.error_description ?? body.error ?? t('login.unknownError') }))
   }
 
   async function getAccessToken({ force = false } = {}) {
@@ -184,18 +185,18 @@ export function createAuth({ settings, secrets, protection = async () => 'os-key
     clearTimeout(login.timer)
     login.timer = setTimeout(() => {
       closeLogin()
-      result = { status: 'failed', message: 'The login timed out. Press Connect to try again.' }
+      result = { status: 'failed', message: t('login.timedOutRetry') }
     }, LOGIN_TIMEOUT_MS)
     login.timer.unref?.()
   }
 
   const onCallback = async (query, current) => {
-    if (query.get('state') !== current.state) return { status: 400, html: page('Login link out of date', 'Start the login again from Orca.') }
+    if (query.get('state') !== current.state) return { status: 400, html: page(t('login.page.stale'), t('login.page.staleBody')) }
     if (login === current) closeLogin({ keepServer: true })
     const error = query.get('error')
     if (error) {
-      result = { status: 'failed', message: LOGIN_ERRORS[error] ?? `Google login failed: ${error.slice(0, 80)}` }
-      return { status: 200, close: true, html: page('Not connected', `${result.message} You can close this tab.`) }
+      result = { status: 'failed', message: LOGIN_ERRORS[error]?.() ?? t('login.failed', { detail: error.slice(0, 80) }) }
+      return { status: 200, close: true, html: page(t('login.page.notConnected'), t('login.page.close', { message: result.message })) }
     }
     const { ok, body } = await post(TOKEN_URL, {
       grant_type: 'authorization_code',
@@ -206,12 +207,12 @@ export function createAuth({ settings, secrets, protection = async () => 'os-key
       code_verifier: current.verifier
     }).catch((failure) => ({ ok: false, body: { error_description: failure.message } }))
     if (!ok || !body.access_token) {
-      result = { status: 'failed', message: `Google login failed: ${body.error_description ?? body.error ?? 'no token'}` }
-      return { status: 502, close: true, html: page('Not connected', `${result.message} Go back to Orca and try again.`) }
+      result = { status: 'failed', message: t('login.failed', { detail: body.error_description ?? body.error ?? t('login.noToken') }) }
+      return { status: 502, close: true, html: page(t('login.page.notConnected'), t('login.page.retry', { message: result.message })) }
     }
     await save({ ...tokensFrom(body, null, current.clientId), authorized_at: now() })
     result = { status: 'connected' }
-    return { status: 200, close: true, html: page('Connected', 'Go back to Orca. You can close this tab.') }
+    return { status: 200, close: true, html: page(t('login.page.connected'), t('login.page.connectedBody')) }
   }
 
   return {
@@ -222,12 +223,12 @@ export function createAuth({ settings, secrets, protection = async () => 'os-key
     async start({ clientId: newId, clientSecret: newSecret, rsvp = false, completeTasks = true } = {}) {
       if (newId !== undefined) {
         const trimmed = String(newId).trim()
-        if (!CLIENT_ID.test(trimmed)) throw new CalendarError('invalid', 'That doesn’t look like a Google OAuth client ID. It ends in .apps.googleusercontent.com.')
+        if (!CLIENT_ID.test(trimmed)) throw new CalendarError('invalid', t('login.badClientId'))
         if (trimmed !== (await clientId())) await settings.set('clientId', trimmed)
       }
       if (newSecret !== undefined && String(newSecret).trim()) {
         const trimmed = String(newSecret).trim()
-        if (!SECRET.test(trimmed)) throw new CalendarError('invalid', 'That doesn’t look like a Google client secret.')
+        if (!SECRET.test(trimmed)) throw new CalendarError('invalid', t('login.badSecret'))
         try {
           await secrets.set(SECRET_KEY, trimmed)
           secretMemory = null
@@ -238,7 +239,7 @@ export function createAuth({ settings, secrets, protection = async () => 'os-key
       const id = await clientId()
       if (!id) throw new CalendarError('needs-setup', MESSAGES.needsSetup)
       const secret = await clientSecret()
-      if (!secret) throw new CalendarError('invalid', 'Paste the client secret too. Google asks for it even for desktop apps.')
+      if (!secret) throw new CalendarError('invalid', t('login.needsSecret'))
       const wanted = await port()
       const scope = [...scopesFor({ rsvp }), ...optionalScopesFor({ completeTasks })].join(' ')
       if (login && login.clientId === id && login.requestedPort === wanted && login.scope === scope) {
@@ -325,8 +326,8 @@ export function listenLoopback(port, handle) {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       const { status, html, close } =
         url.pathname === '/callback'
-          ? await handle(url.searchParams).catch(() => ({ status: 500, html: page('Something went wrong', 'Go back to Orca and try again.') }))
-          : { status: 404, html: page('Not found', '') }
+          ? await handle(url.searchParams).catch(() => ({ status: 500, html: page(t('login.page.error'), t('login.page.errorBody')) }))
+          : { status: 404, html: page(t('login.page.notFound'), '') }
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', connection: 'close' })
       res.end(html, () => {
         if (close) shutdown()
@@ -335,8 +336,8 @@ export function listenLoopback(port, handle) {
     server.once('error', (error) => {
       reject(
         error?.code === 'EADDRINUSE'
-          ? new CalendarError('error', `Port ${port} is already in use. Pick another Redirect port in Orca Settings → Calendar.`)
-          : new CalendarError('error', `Could not wait for the Google login: ${error?.message ?? error}`)
+          ? new CalendarError('error', t('login.portInUse', { port }))
+          : new CalendarError('error', t('login.cannotListen', { detail: error?.message ?? error }))
       )
     })
     server.listen(port, '127.0.0.1', () => resolve({ port: server.address().port, close: shutdown }))
