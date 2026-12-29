@@ -7,15 +7,13 @@
 // In the script: `wait(ms)`, `type(id, text)`, `press(selector)`, `post(event)` (a worker post),
 // `theme()` (Orca's theme event), `calls` (every request: { name, input }), `done(value)`.
 // Set PANEL_HTML to run another copy of the panel (to check a test fails on old code).
-import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { dirname, extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { CHROME, runChrome } from '../../scripts/chrome.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-export const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 export const hasChrome = existsSync(CHROME)
 
 const harness = (responses, script) => `<!doctype html><html class="light"><head><meta charset="utf-8">
@@ -81,9 +79,8 @@ export async function runPanel({ responses, script, panel = process.env.PANEL_HT
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   try {
-    const { stdout } = await promisify(execFile)(
-      CHROME,
-      ['--headless=new', '--disable-gpu', '--no-first-run', '--virtual-time-budget=10000', '--dump-dom', `http://127.0.0.1:${server.address().port}/panel/index.html`],
+    const stdout = await runChrome(
+      ['--virtual-time-budget=10000', '--dump-dom', `http://127.0.0.1:${server.address().port}/panel/index.html`],
       { timeout: 60_000, maxBuffer: 32 * 1024 * 1024 }
     )
     const match = stdout.match(/<pre id="__result">([\s\S]*?)<\/pre>/)
